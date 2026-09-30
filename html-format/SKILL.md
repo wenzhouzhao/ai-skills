@@ -6,7 +6,7 @@ description: >
   自动识别文件类型（web-clone JSON 包装 / SingleFile / 普通 minified / DOM 序列化），
   选择最优策略格式化。
 metadata:
-  version: "2.4.2"
+  version: "2.6.0"
   use_case: 格式化任何单行/压缩的 HTML 文件，并抽离内联 base64 图片/字体（语义命名）与内联 <style> CSS（独立 .css 文件，默认 css/ 子目录）
 ---
 
@@ -67,6 +67,19 @@ python3 <本skill目录>/format.py a.html b.html
 `favicon.ico`、`apple-touch-icon.png`、`网站主logo.png`、`avatar-img.png`、
 `hero-banner.webp`、`noto-sans-tc-100-3.woff2`。
 
+### 跨运行避让（v2.5.0）
+
+语义命名落到磁盘前会**检查目录内已有文件**，绝不覆盖：
+
+- 同名 **内容不同** → 自动顺延 `-2`/`-3`/…（目录里已有的那份原样保留，
+  仍在引用它的其它 HTML 不受影响）；
+- 同名 **内容相同** → 直接复用该文件，不重写（mtime 不变）；
+- 判定按 sha256，与运行次数无关；旧的 `--sequential` 序号回退路径同样受保护。
+
+> 为什么要有：v2.4.x 只查「本次运行已用过的名字」，两次运行对同一位置
+> （如相同的 class 线索）抽出的不同图片会**静默覆盖**前一次的文件，
+> 而前一次的 HTML 还在引用它 —— 表现是旧页面图片变成另一张、且无任何报错。
+
 > 想退回纯序号命名（确定性、便于复现旧输出），加 `--sequential`：
 > `python3 format.py --sequential .`
 
@@ -105,6 +118,26 @@ python3 format.py .                              # 默认抽到 css/ 子目录
 python3 format.py --no-extract-css .             # 关闭内联 CSS 抽离
 python3 format.py --css-dir . .                  # 退回与 HTML 同级的 .css
 python3 format.py --no-css-dedup .               # 关闭跨文件去重，每块独立成文件
+```
+
+## 内容零改动保证（v2.6.0）
+
+结构化格式化（Type B）只在**标签与标签之间**插换行与缩进，元素内容一律不动。
+下面这些区段在排版前先被摘出、排版后原样放回，因此内容不被触碰：
+
+| 区段 | 不改的理由（都是实测踩过的） |
+|---|---|
+| `<style>` | CSS 里可以合法出现 `<percentage>`（`@property --x{syntax:"<percentage>"}`）。按标签插换行会把它切断，**`@property` 注册静默失效**（Tailwind v4 每个页面 3 处） |
+| `<script>` | `a<b`、`"<div>"`、模板字符串里的标签字面量会被插进换行 |
+| `<pre>` / `<textarea>` | 内部空白**是内容本身**，插换行会改变用户看到的文本 |
+| `<!-- 注释 -->` | 注释里常贴示例标签 |
+
+> 只有 Type B 走结构化格式化；Type A/C/D 交给 prettier（它本来就按规范处理这些区段）。
+
+改排版逻辑后先跑自检（10 条断言，覆盖上面这三类回归 + 跨运行不覆盖）：
+
+```bash
+python3 <本skill目录>/format.py --selftest    # 退出码 0=全通过
 ```
 
 ## prettier 的定位方式（v2.3.0）

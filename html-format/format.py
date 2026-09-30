@@ -14,6 +14,8 @@ HTML Format - 单行 HTML 格式化工具
   文件名默认按上下文语义命名: <img alt> → id/class → rel(icon等) → CSS选择器；
   推断不到时回退为 源文件前缀_序号。可用 --sequential 强制纯序号命名。
   同一目录内按内容 sha256 去重，序号从已有文件最大序号续接，可安全重跑。
+  v2.5.0 起语义命名也避让目录内既有资源：同名但内容不同自动追加 -2/-3 后缀，
+  同名同内容直接复用；两种情况都不覆盖目录里已有的文件。
 
 附加能力 (v2.4.0): 把 HTML 内联的 <style> 样式抽离为独立 .css 文件并替换为
 <link rel="stylesheet"> 引用，从而进一步缩小 HTML 体积、便于样式复用。
@@ -117,16 +119,58 @@ def clean_artifacts(html):
     return html
 
 
-def python_structural_format(html):
-    """Type B 兜底: 在标签边界插入换行 + 基本缩进"""
-    for tag in BLOCK_CLOSE:
-        html = html.replace(tag, tag + '\n')
-    for tag in BLOCK_OPEN:
-        html = html.replace(tag, '\n' + tag)
-    while '\n\n\n' in html:
-        html = html.replace('\n\n\n', '\n\n')
+_RAW_REGION_PATTERN = re.compile(
+    r'(<(style|script|pre|textarea)\b[^>]*>)(.*?)(</\2>)', re.S | re.I)
 
-    lines = html.split('\n')
+
+def _stash_raw_regions(html):
+    """把 <style>/<script>/<pre>/<textarea> 的**内容**换成占位符，返回 (骨架, 区段表)。
+
+    为什么必须这样做：结构化格式化靠 `<tag` 字面量插换行，而这几类元素的
+    内容里可以合法出现看似标签的文本 —— CSS 的 `syntax:"<percentage>"`
+    （@property 注册语法）、JS 里的 `a<b` / 模板字符串、`<pre>` 里的示例
+    代码。直接扫描会把它们当标签插进换行，改变真实内容（实测：Tailwind
+    的 @property 块被插出 3 处换行，`syntax:"<percentage>"` 被切断）。
+    占位符只含 ASCII 字符，不会触发任何 BLOCK_OPEN/CLOSE 匹配。
+    """
+    regions = []
+
+    def _stash(m):
+        idx = len(regions)
+        regions.append(m.group(3))
+        return f'{m.group(1)}\x00RAW{idx}\x00{m.group(4)}'
+
+    skeleton = _RAW_REGION_PATTERN.sub(_stash, html)
+    # 注释同理：其中的示例标签也会被误插换行
+    def _stash_comment(m):
+        idx = len(regions)
+        regions.append(m.group(0))
+        return f'\x00RAW{idx}\x00'
+    skeleton = re.sub(r'<!--.*?-->', _stash_comment, skeleton, flags=re.S)
+    return skeleton, regions
+
+
+def _restore_raw_regions(html, regions):
+    for idx, content in enumerate(regions):
+        html = html.replace(f'\x00RAW{idx}\x00', content)
+    return html
+
+
+def python_structural_format(html):
+    """Type B 兜底: 在标签边界插入换行 + 基本缩进
+
+    style/script/pre/textarea 的内容与注释先摘出、最后原样放回，
+    保证只改"标签之间"的排版，不改任何元素内容。
+    """
+    skeleton, regions = _stash_raw_regions(html)
+    for tag in BLOCK_CLOSE:
+        skeleton = skeleton.replace(tag, tag + '\n')
+    for tag in BLOCK_OPEN:
+        skeleton = skeleton.replace(tag, '\n' + tag)
+    while '\n\n\n' in skeleton:
+        skeleton = skeleton.replace('\n\n\n', '\n\n')
+
+    lines = skeleton.split('\n')
     formatted = []
     indent = 0
     for line in lines:
@@ -140,7 +184,7 @@ def python_structural_format(html):
         open_count = len(re.findall(
             r'<(' + '|'.join(INDENT_TAGS) + r')[>\s]', stripped))
         indent += open_count
-    return '\n'.join(formatted)
+    return _restore_raw_regions('\n'.join(formatted), regions)
 
 
 # ---- base64 内联资源抽离 (v2.1.0) --------------------------------------------
@@ -174,6 +218,23 @@ def _b64_max_index(d):
             if mm:
                 m = max(m, int(mm.group(1)))
     return m
+
+
+def _b64_disk_free(base_dir, category, name, digest):
+    """候选文件名能否安全落盘：目录内没有同名文件，或同名文件内容与本次一致。
+
+    语义命名只查本次运行的 used 集合；跨运行时目录里已有同名但内容不同的
+    文件若被直接写入，就会静默覆盖掉其它 HTML 仍在引用的资源。这里补上
+    磁盘侧检查：同名不同内容 → 必须换名（调用方加 -2/-3 后缀）。
+    """
+    p = os.path.join(base_dir, category, name)
+    if not os.path.exists(p):
+        return True
+    try:
+        with open(p, 'rb') as f:
+            return hashlib.sha256(f.read()).hexdigest() == digest
+    except OSError:
+        return False
 
 
 def _b64_classify(mime_type, subtype):
@@ -376,24 +437,28 @@ def extract_base64_assets(files, semantic=True):
                         if slug:
                             base = slug
                             cand = f"{base}.{ext}"
-                            if cand in used:
-                                i = 2
-                                while f"{base}-{i}.{ext}" in used:
-                                    i += 1
-                                base = f"{base}-{i}"
-                            rel = f"{category}/{base}.{ext}"
-                            used.add(f"{base}.{ext}")
+                            i = 1
+                            # 避让两类占用：本次运行已用过的名字（used），以及
+                            # 目录内已有但内容不同的同名文件（历史产物会被覆盖）
+                            while cand in used or not _b64_disk_free(
+                                    base_dir, category, cand, h):
+                                i += 1
+                                cand = f"{base}-{i}.{ext}"
+                            rel = f"{category}/{cand}"
+                            used.add(cand)
                     if rel is None:  # 回退 / 强制序号
                         counter[category] += 1
                         rel = f"{category}/{prefix}_{counter[category]:04d}.{ext}"
                     out_path = os.path.join(base_dir, rel)
-                    os.makedirs(os.path.dirname(out_path), exist_ok=True)
-                    with open(out_path, 'wb') as out:
-                        out.write(data)
+                    if not (os.path.exists(out_path) and _b64_disk_free(
+                            base_dir, category, os.path.basename(rel), h)):
+                        os.makedirs(os.path.dirname(out_path), exist_ok=True)
+                        with open(out_path, 'wb') as out:
+                            out.write(data)
+                        created[category] += 1
+                        grand_created[category] += 1
+                        grand_bytes[category] += len(data)
                     seen[h] = rel
-                    created[category] += 1
-                    grand_created[category] += 1
-                    grand_bytes[category] += len(data)
 
                 parts.append(html[last:m.start()])
                 parts.append(rel)
@@ -785,8 +850,96 @@ def format_files(targets, semantic=True, extract_css=True,
         print(f'  {os.path.basename(fname)}: {lines:,} lines, {size:,} bytes')
 
 
+def _selftest():
+    """自检：把踩过的三类内容损伤固化成断言（改排版逻辑后先跑这个）。
+
+    历史事故：
+      1. CSS 的 `syntax:"<percentage>"` 被当标签插换行 → @property 静默失效
+      2. `<pre>` 内容被加缩进 → 用户看到的日志多出 40 个空格
+      3. 跨运行同名资源被覆盖 → 旧页面图片被换成另一张
+    """
+    fails = []
+
+    def check(name, cond, extra=''):
+        print(('  PASS  ' if cond else '  FAIL  ') + name + (f'  {extra}' if extra else ''))
+        if not cond:
+            fails.append(name)
+
+    print('== 1. 结构化格式化不改元素内容 ==')
+    css_case = ('<html><head><style>@property --x{syntax:"<percentage>";'
+                'inherits:false;initial-value:100%}</style></head><body>x</body></html>')
+    out = python_structural_format(css_case)
+    check('CSS syntax:"<percentage>" 不被切断',
+          'syntax:"<percentage>";' in out)
+
+    pre_src = '<html><body><div><pre>a\n   b\n\tc</pre></div></body></html>'
+    out = python_structural_format(pre_src)
+    check('pre 内部空白原样保留', '<pre>a\n   b\n\tc</pre>' in out)
+
+    ta_src = '<html><body><form><textarea>a\n   b</textarea></form></body></html>'
+    out = python_structural_format(ta_src)
+    check('textarea 内部空白原样保留', '<textarea>a\n   b</textarea>' in out)
+
+    js_src = '<html><body><div><script>if(a<b){c="<div>"}</script></div></body></html>'
+    out = python_structural_format(js_src)
+    check('script 里 a<b / "<div>" 原样', 'if(a<b){c="<div>"}' in out)
+
+    cm_src = '<html><body><!-- <div>示例</div> --><div>x</div></body></html>'
+    out = python_structural_format(cm_src)
+    check('注释里的标签原样', '<!-- <div>示例</div> -->' in out)
+
+    plain = '<html><body><div><div><p>hi</p></div></div></body></html>'
+    expect = ('<html>\n  <body>\n    <div>\n      <div>\n        <p>hi</p>\n'
+              '      </div>\n    </div>\n  </body>\n</html>')
+    check('普通标签仍被正确换行缩进', python_structural_format(plain) == expect)
+
+    print('== 2. base64 抽离不覆盖目录内已有资源 ==')
+    import tempfile
+    tmp = tempfile.mkdtemp(prefix='hf-selftest-')
+    try:
+        os.makedirs(os.path.join(tmp, 'images'))
+        old_data, new_data = b'OLD-AAA', b'NEW-BBB'
+        old_p = os.path.join(tmp, 'images', 'dup.png')
+        with open(old_p, 'wb') as f:
+            f.write(old_data)
+        old_mtime = os.stat(old_p).st_mtime
+        page = os.path.join(tmp, 'p.html')
+        with open(page, 'w', encoding='utf-8') as f:
+            f.write('<html><body><img class="dup" src="data:image/png;base64,'
+                    + base64.b64encode(new_data).decode() + '"></body></html>')
+        extract_base64_assets([page])
+        with open(old_p, 'rb') as f:
+            still_old = f.read() == old_data
+        new_p = os.path.join(tmp, 'images', 'dup-2.png')
+        check('同名不同内容不覆盖旧文件（dup.png 原样）', still_old)
+        check('新内容落到 dup-2.png',
+              os.path.exists(new_p) and open(new_p, 'rb').read() == new_data)
+        check('HTML 引用改指 dup-2.png', 'images/dup-2.png' in open(page).read())
+
+        # 同名同内容 → 复用且不重写
+        page2 = os.path.join(tmp, 'q.html')
+        with open(page2, 'w', encoding='utf-8') as f:
+            f.write('<html><body><img class="dup" src="data:image/png;base64,'
+                    + base64.b64encode(old_data).decode() + '"></body></html>')
+        extract_base64_assets([page2])
+        check('同名同内容直接复用（引用 dup.png）', 'images/dup.png' in open(page2).read())
+        check('复用时不重写（mtime 不变）',
+              os.stat(old_p).st_mtime == old_mtime)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    print()
+    if fails:
+        print(f'❌ 自检失败 {len(fails)} 项: ' + '; '.join(fails))
+        return 1
+    print('✅ 自检全部通过（8 类断言）')
+    return 0
+
+
 if __name__ == '__main__':
     args = sys.argv[1:]
+    if '--selftest' in args:
+        sys.exit(_selftest())
     semantic = True
     extract_css = True
     css_dir = None

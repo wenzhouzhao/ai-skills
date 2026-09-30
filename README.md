@@ -43,10 +43,11 @@ ai-skills/
 
 ### html-format
 
-单行/压缩 HTML 格式化，自动识别 4 种格式类型并选择最优策略。
+单行/压缩 HTML 格式化，自动识别 4 种格式类型并选择最优策略。附带内联 base64 图片/字体抽离（语义命名、跨文件去重）与内联 `<style>` CSS 抽离；对 `<style>`/`<script>`/`<pre>`/`<textarea>`/注释做**内容零改动**保护（这些区段先摘出、排完原样放回）。
 
 ```bash
 python3 html-format/format.py .
+python3 html-format/format.py --selftest    # 自检 10 条断言，改排版逻辑后先跑
 ```
 
 ### web-clone

@@ -50,11 +50,27 @@ python3 /path/to/ai-skills/html-format/format.py /path/to/dir
 
 - Always run `format.py` — don't try to replicate its logic inline
 - If prettier fails on a file, the script auto-falls back to Python formatting
+- **Content-preserving guarantee:** the structural formatter (Type B) only inserts
+  line breaks *between* tags. `<style>`, `<script>`, `<pre>`, `<textarea>` contents
+  and `<!-- comments -->` are stashed before formatting and restored verbatim, so
+  they are never touched. This matters in practice: CSS may legally contain
+  `<percentage>` (e.g. `@property --x{syntax:"<percentage>"}`), and breaking that
+  string silently kills the `@property` registration; `<pre>` blocks carry user-visible
+  whitespace.
+- Run the built-in self-test after changing any formatting logic:
+  `python3 format.py --selftest` (10 assertions, exit code 0 = pass). It pins the three
+  historical regressions: `syntax:"<percentage>"` splitting, `<pre>` indentation
+  injection, and cross-run asset overwriting.
 - SingleFile (Type B) inline base64 blocks are automatically extracted to
   standalone `images/` and `fonts/` files, and the `data:` URIs are replaced
   with relative paths — this shrinks the HTML dramatically and keeps page rendering intact
 - Extraction dedupes by content hash (sha256) within each directory, and continues
-  numbering from existing files, so re-running is safe and won't overwrite assets
+  numbering from existing files, so re-running is safe and won't overwrite assets.
+  **Cross-run safe naming:** a candidate name is checked against files already on disk —
+  same name/same content reuses the file (no rewrite, mtime unchanged), same
+  name/different content gets a `-2`/`-3` suffix instead of overwriting. Without this,
+  a second run would silently overwrite an asset that other pages still reference
+  (real incident: `cursor-crosshair.png` 270×585 replaced by a different 240×520 image).
 - Files with no inline base64 are skipped (no unnecessary writes)
 - **Semantic filenames (default):** extracted assets are named from context —
   `<img alt>` → `id`/`class` → `rel` (icon→favicon, apple-touch-icon, etc.) →
