@@ -34,6 +34,12 @@ ai-skills/
 │   ├── providers.example.json  # 多 provider 配置范例（无密钥）
 │   ├── .env.example          # 单 provider 配置范例（无密钥）
 │   └── README.md             # 详细文档
+├── excel-export/             # 在线表格 → Excel 导出（canvas 渲染 / 禁导出 / 只读分享都能取）
+│   ├── SKILL.md              # Claude Code 入口（方法论 + 踩坑清单）
+│   ├── codex.md              # Codex 入口
+│   └── scripts/
+│       ├── export.mjs        # 取数主脚本（官方导出优先 → 内核取值兜底）
+│       └── build_xlsx.py     # 逐表 JSON → xlsx（合并/类型/列宽）
 └── (更多 skills...)
 ```
 
@@ -84,6 +90,23 @@ node claude-vision-skill/vision.js --url "https://example.com/img.png" "描述�
 
 > 📌 基于 https://github.com/asuojun/claude-vision-skill 二次开发（已新增多模型选举、故障转移、公网 URL 优先）
 
+### excel-export
+
+把在线表格链接导出成本地 `.xlsx`：全部工作表、值/类型/合并/行列完整，不丢行不丢列不改数据。
+
+两段式策略——**有导出权限且已登录 → 先走官方导出**（原件另存，带样式/公式/链接/图片）；**否则回退到读页面表格内核模型**（canvas 渲染的表读不到 DOM，也不要用 OCR）。含连续 3 次计数一致的稳定性判定、脏合并去重与 anchor 上提、真实行列范围计算、导出后三重自检。
+
+```bash
+# 全部工作表
+node excel-export/scripts/export.mjs "<表格链接>" --out "<输出路径>"
+
+# 只导部分工作表 / 要官方原件（需登录一次）
+node excel-export/scripts/export.mjs "<表格链接>" --sheets "<表A>,<表B>" --out "<输出路径>"
+node excel-export/scripts/export.mjs "<表格链接>" --login --official --out "<输出路径>"
+```
+
+依赖：Node ≥ 18 + `playwright-core`（或设 `PW_PLAYWRIGHT_PATH`）、本机 Chrome/Chromium（或设 `CHROME_PATH`）、生成 xlsx 需 `openpyxl`。不绑定单一平台，换平台只加一条 URL 规则 + 改内核入口名。
+
 ## 安装方式
 
 ### Claude Code
@@ -95,6 +118,7 @@ ln -s $(pwd)/web-clone ~/.claude/skills/web-clone
 ln -s $(pwd)/ishot-security-audit ~/.claude/skills/ishot-security-audit
 ln -s $(pwd)/macos-app-security-audit ~/.claude/skills/macos-app-security-audit
 ln -s $(pwd)/claude-vision-skill ~/.claude/skills/claude-vision-skill
+ln -s $(pwd)/excel-export ~/.claude/skills/excel-export
 ```
 
 ### Codex (OpenAI)
@@ -105,6 +129,7 @@ cp html-format/codex.md <你的项目>/.codex/commands/html-format.md
 cp web-clone/codex.md <你的项目>/.codex/commands/web-clone.md
 cp ishot-security-audit/codex.md <你的项目>/.codex/commands/ishot-security-audit.md
 cp macos-app-security-audit/codex.md <你的项目>/.codex/commands/macos-app-security-audit.md
+cp excel-export/codex.md <你的项目>/.codex/commands/excel-export.md
 # claude-vision-skill 暂无 Codex 入口（仅提供 SKILL.md / vision.js）
 ```
 
