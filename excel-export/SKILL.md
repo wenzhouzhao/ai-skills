@@ -49,6 +49,19 @@ node scripts/export.mjs "<表格链接>" --official --out "<输出路径>"
 node scripts/export.mjs "<表格链接>" --json "<JSON目录>" --out "<输出路径>"
 ```
 
+全部参数：
+
+| 参数 | 说明 |
+|---|---|
+| `--out <路径>` | 输出 .xlsx（默认 `<文档标题>.xlsx`） |
+| `--sheets <A,B>` | 只导这些工作表（名称或 ID，逗号分隔） |
+| `--official` | 只要官方导出产物，拿不到就失败，不偷偷用内核版顶替 |
+| `--force-internal` | 强制跳官方导出，直接走内核取值 |
+| `--login` | 开一个可见窗口人工登录/扫码，登录态落 profile 复用 |
+| `--login-wait <ms>` | 等登录的时长，默认 180000（配合 `--login`） |
+| `--json <目录>` | 额外留每表原始 JSON，便于逐格复核 |
+| `--width <数字>` | 生成 xlsx 时的默认列宽 |
+
 依赖：Node ≥ 18、`playwright-core`（`npm i -g playwright-core`，或设 `PW_PLAYWRIGHT_PATH`）、本机 Chrome/Chromium（自动探测，或设 `CHROME_PATH`）；生成 xlsx 需要 `openpyxl`（`python3 -m pip install --user openpyxl`）。
 
 退出码：`0` 成功；`2` 需要登录/无权限；`3` 页面结构不认识（多半是前端改版）；`4` 运行环境问题。
