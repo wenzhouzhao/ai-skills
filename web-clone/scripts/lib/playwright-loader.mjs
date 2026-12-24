@@ -3,10 +3,11 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 
 export function loadPlaywright() {
+  const cwd = process.cwd();
   const candidates = [
     "playwright",
-    // Add your local Playwright installation paths here if needed:
-    // "/path/to/your/playwright/node_modules",
+    `${cwd}/node_modules/playwright`,
+    `${cwd}/../node_modules/playwright`,
   ];
   for (const candidate of candidates) {
     try {
