@@ -40,6 +40,12 @@ ai-skills/
 │   └── scripts/
 │       ├── export.mjs        # 取数主脚本（官方导出优先 → 内核取值兜底）
 │       └── build_xlsx.py     # 逐表 JSON → xlsx（合并/类型/列宽）
+├── android-dev/              # Android 开发（skill + 配套 android-emulator MCP）
+│   ├── SKILL.md              # Claude Code / ZCode 入口
+│   ├── INSTALL_ENVIRONMENT.md # 环境安装指引（macOS / Windows）
+│   ├── codex.md              # Codex 入口
+│   ├── mcp/server.js         # 打包后的 stdio MCP server（android-emulator）
+│   └── mcp.json.example      # MCP 客户端配置示例
 └── (更多 skills...)
 ```
 
@@ -107,6 +113,19 @@ node excel-export/scripts/export.mjs "<表格链接>" --login --official --out "
 
 依赖：Node ≥ 18 + `playwright-core`（或设 `PW_PLAYWRIGHT_PATH`）、本机 Chrome/Chromium（或设 `CHROME_PATH`）、生成 xlsx 需 `openpyxl`。不绑定单一平台，换平台只加一条 URL 规则 + 改内核入口名。
 
+### android-dev
+
+Android 开发技能，配套 `android-emulator` stdio MCP server（23 个工具）：`android_preflight` 诊断 → 发现/创建项目 → Gradle 构建并在 Android Emulator（或 USB 设备）安装启动 → 截图验证 → logcat / UI Automator 自动化。覆盖 SDK、adb、AVD、截图、日志、点击/滑动/输入等。
+
+```bash
+# 独立运行 MCP server（需 Node ≥ 24，MCP initialize 返回 android-emulator 0.1.3）
+node android-dev/mcp/server.js
+```
+
+MCP 配置见 `android-dev/mcp.json.example`（把 `args[0]` 换成实际绝对路径）；环境缺失时按 `android-dev/INSTALL_ENVIRONMENT.md` 处理。ZCode 中已由官方插件 `android-emulator@zcode-plugins-official` 内置提供。
+
+> 📌 来源：ZCode 官方插件 `android-emulator@zcode-plugins-official` v0.1.3（Z.ai，MIT License），原样收录 skill 与打包后的 MCP server。
+
 ## 安装方式
 
 ### Claude Code
@@ -119,6 +138,7 @@ ln -s $(pwd)/ishot-security-audit ~/.claude/skills/ishot-security-audit
 ln -s $(pwd)/macos-app-security-audit ~/.claude/skills/macos-app-security-audit
 ln -s $(pwd)/claude-vision-skill ~/.claude/skills/claude-vision-skill
 ln -s $(pwd)/excel-export ~/.claude/skills/excel-export
+ln -s $(pwd)/android-dev ~/.claude/skills/android-dev
 ```
 
 ### Codex (OpenAI)
@@ -130,6 +150,8 @@ cp web-clone/codex.md <你的项目>/.codex/commands/web-clone.md
 cp ishot-security-audit/codex.md <你的项目>/.codex/commands/ishot-security-audit.md
 cp macos-app-security-audit/codex.md <你的项目>/.codex/commands/macos-app-security-audit.md
 cp excel-export/codex.md <你的项目>/.codex/commands/excel-export.md
+cp android-dev/codex.md <你的项目>/.codex/commands/android-dev.md
+# android-dev 另需按 android-dev/mcp.json.example 配置 android-emulator MCP
 # claude-vision-skill 暂无 Codex 入口（仅提供 SKILL.md / vision.js）
 ```
 

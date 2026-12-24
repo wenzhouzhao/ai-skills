@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "android-emulator": {
+      "command": "node",
+      "args": ["/absolute/path/to/ai-skills/android-dev/mcp/server.js"],
+      "cwd": "${CLAUDE_PROJECT_DIR}",
+      "env": {
+        "ANDROID_PLUGIN_DATA": "${CLAUDE_PLUGIN_DATA}",
+        "ANDROID_PLUGIN_SDK_PATH": "",
+        "ANDROID_PLUGIN_DEFAULT_AVD": "medium_phone",
+        "ANDROID_PLUGIN_API_LEVEL": "35",
+        "ANDROID_PLUGIN_BUILD_TOOLS_VERSION": "35.0.0",
+        "ANDROID_PLUGIN_SYSTEM_IMAGE_VARIANT": "default",
+        "ANDROID_PLUGIN_SYSTEM_IMAGE_ABI": "",
+        "ANDROID_PLUGIN_JDK_MAJOR": "17"
+      }
+    }
+  }
+}
