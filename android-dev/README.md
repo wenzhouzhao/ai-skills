@@ -71,6 +71,38 @@ MCP 工具在 ZCode 中暴露为 `mcp__android_emulator__<tool>`（server 名 `a
 node android-dev/mcp/server.js
 ```
 
+## 常见启动问题排查（macOS 实测）
+
+### 启动即卡死：`QEMU2 CPU0 thread no response` / exit 139
+
+- 现象：日志出现 `detected a hanging thread 'QEMU2 CPU0 thread'`，随后进程 SIGSEGV（exit 139），macOS 弹出 `qemu-system-aarch64` 崩溃报告。
+- 原因：emulator 的 virtio-wifi 通过 gRPC 连接本机 netsimd。若 shell 设置了 `http_proxy` / `https_proxy` / `ALL_PROXY` 且没有 `no_proxy`，gRPC 会把发往 `localhost` 的连接也送进代理；代理不转发 localhost 时，`NetsimWifiForwarder::init → GetChannel` 永远等不到 netsimd，约 15 秒后 hang detector 主动 SIGSEGV 生成 dump。
+- 解决：启动 emulator 时清掉代理变量，或至少给 localhost 加 `no_proxy`：
+
+```bash
+# 方式一（已验证，最稳）
+env -u http_proxy -u https_proxy -u all_proxy \
+    -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY \
+  "$ANDROID_HOME/emulator/emulator" -avd <name> ...
+
+# 方式二：保留外网代理，只绕过 localhost
+export no_proxy="localhost,127.0.0.1,::1"
+export NO_PROXY="localhost,127.0.0.1,::1"
+```
+
+- 验证：`lsof -nP -p <qemu-pid> | grep 7897`（代理端口）不应出现连接；netsimd 日志不应在 15 秒后出现 `Startup timeout reached (no devices connected)`。
+
+### Boot 完成后 emulator 立刻退出（exit 0），`adb devices` 一直为空
+
+- 检查 `~/.android/avd/<name>.avd/config.ini` 及生成的 `hardware-qemu.ini`：`test.quitAfterBootTimeOut` 必须为 `-1`。正数等价于 `-quit-after-boot <timeout>`：guest 一启动完成就自动退出，所以 `Boot completed in ... ms` 后紧接着打印 `Failed to restore previous context: 12297`（gfxstream 关闭 GL 上下文时的 EGL 报错）、netsim `GOAWAY/CANCELLED`、`Saving snapshot` 等退出清理日志——这些是**退出结果**，不是退出原因。
+- 不要为了“防挂起”把它改成正数，也不要额外传 `-quit-after-boot`（除非确实需要 boot 完自动退出）。
+- `adb devices` 为空时，先确认 qemu 进程仍存活、`sys.boot_completed=1`，再检查以上两项。
+
+### 启动时弹出 `Android Emulator closed unexpectedly`
+
+- 之前崩溃留下的 dump 在 `/tmp/android-$USER/emu-crash-*/completed/`；下一次启动会弹模态征询框，无人点击会阻塞 UI。
+- 处理：点 `Don't send`（不想上报可取消勾选自动发送），或清理临时目录里的 `.dmp`。
+
 ## 维护
 
 上游插件更新后从缓存同步（当前版本 0.1.3）：
